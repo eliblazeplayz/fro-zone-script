@@ -1,0 +1,164 @@
+-- FROZONE ICE (single LocalScript)
+-- Put in: StarterPlayer > StarterPlayerScripts
+
+local Players          = game:GetService("Players")
+local RunService       = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService     = game:GetService("TweenService")
+
+---------------- SETTINGS ----------------
+local ALLOWED_USER  = "eeeeeetallmann"
+local ICE_LIFETIME  = 3                        -- seconds before ice melts
+local ICE_SIZE      = Vector3.new(7, 1, 7)     -- size of each ice tile
+local SPACING       = 2                        -- studs between ice tiles
+local ICE_COLOR     = Color3.fromRGB(170, 225, 255)
+------------------------------------------
+
+local player = Players.LocalPlayer
+if player.Name:lower() ~= ALLOWED_USER:lower() then
+	script:Destroy()
+	return
+end
+
+local enabled = true
+local lastIcePos = nil
+
+local iceFolder = Instance.new("Folder")
+iceFolder.Name = "FrozoneIce"
+iceFolder.Parent = workspace
+
+---------------- ICE ----------------
+local function spawnIce(position, lookDir)
+	local ice = Instance.new("Part")
+	ice.Name = "Ice"
+	ice.Anchored = true
+	ice.CanCollide = true
+	ice.CastShadow = false
+	ice.Material = Enum.Material.Ice
+	ice.Color = ICE_COLOR
+	ice.Transparency = 0.25
+	ice.Size = Vector3.new(0.2, ICE_SIZE.Y, 0.2) -- starts tiny for the POOF
+	ice.CFrame = CFrame.lookAt(position, position + lookDir)
+	ice.Parent = iceFolder
+
+	-- POOF: pop in
+	TweenService:Create(ice, TweenInfo.new(0.15, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+		Size = ICE_SIZE
+	}):Play()
+
+	-- melt away after a few seconds
+	task.delay(ICE_LIFETIME, function()
+		if not ice.Parent then return end
+		local fade = TweenService:Create(ice, TweenInfo.new(0.6), {
+			Transparency = 1,
+			Size = Vector3.new(ICE_SIZE.X * 0.6, 0.1, ICE_SIZE.Z * 0.6),
+		})
+		fade:Play()
+		fade.Completed:Wait()
+		ice:Destroy()
+	end)
+end
+
+RunService.Heartbeat:Connect(function()
+	if not enabled then return end
+
+	local char = player.Character
+	if not char then return end
+	local humanoid = char:FindFirstChildOfClass("Humanoid")
+	local root = char:FindFirstChild("HumanoidRootPart")
+	if not humanoid or not root or humanoid.Health <= 0 then return end
+
+	-- only while walking
+	local moveDir = humanoid.MoveDirection
+	if moveDir.Magnitude < 0.1 then return end
+
+	-- don't block jumps: skip while going UP in the air
+	if humanoid.FloorMaterial == Enum.Material.Air and root.AssemblyLinearVelocity.Y > 1 then
+		return
+	end
+
+	-- find where the feet are (works for R6 and R15)
+	local legLength = (humanoid.RigType == Enum.HumanoidRigType.R6) and 2 or humanoid.HipHeight
+	local feetY = root.Position.Y - root.Size.Y / 2 - legLength
+	local icePos = Vector3.new(root.Position.X, feetY - ICE_SIZE.Y / 2 + 0.05, root.Position.Z)
+
+	if lastIcePos and (icePos - lastIcePos).Magnitude < SPACING then return end
+	lastIcePos = icePos
+
+	spawnIce(icePos, Vector3.new(moveDir.X, 0, moveDir.Z))
+end)
+
+---------------- DRAGGABLE TOGGLE BUTTON ----------------
+local gui = Instance.new("ScreenGui")
+gui.Name = "FrozoneGui"
+gui.ResetOnSpawn = false
+gui.Parent = player:WaitForChild("PlayerGui")
+
+local button = Instance.new("TextButton")
+button.Size = UDim2.fromOffset(140, 50)
+button.Position = UDim2.new(0, 20, 0.5, -25)
+button.Font = Enum.Font.GothamBold
+button.TextSize = 18
+button.TextColor3 = Color3.new(1, 1, 1)
+button.AutoButtonColor = true
+button.Parent = gui
+Instance.new("UICorner", button).CornerRadius = UDim.new(0, 12)
+local stroke = Instance.new("UIStroke", button)
+stroke.Thickness = 2
+stroke.Color = Color3.new(1, 1, 1)
+stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+
+local function refreshButton()
+	if enabled then
+		button.Text = "❄ ICE: ON"
+		button.BackgroundColor3 = Color3.fromRGB(60, 160, 255)
+	else
+		button.Text = "ICE: OFF"
+		button.BackgroundColor3 = Color3.fromRGB(90, 90, 90)
+	end
+end
+refreshButton()
+
+-- dragging (mouse + touch)
+local dragging, dragStart, startPos, moved = false, nil, nil, false
+
+button.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		moved = false
+		dragStart = input.Position
+		startPos = button.Position
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then
+				dragging = false
+			end
+		end)
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if not dragging then return end
+	if input.UserInputType == Enum.UserInputType.MouseMovement
+		or input.UserInputType == Enum.UserInputType.Touch then
+		local delta = input.Position - dragStart
+		if delta.Magnitude > 6 then moved = true end
+		if moved then
+			button.Position = UDim2.new(
+				startPos.X.Scale, startPos.X.Offset + delta.X,
+				startPos.Y.Scale, startPos.Y.Offset + delta.Y
+			)
+		end
+	end
+end)
+
+-- click = toggle (a drag won't count as a click)
+button.Activated:Connect(function()
+	if moved then
+		moved = false
+		return
+	end
+	enabled = not enabled
+	lastIcePos = nil
+	refreshButton()
+end)
